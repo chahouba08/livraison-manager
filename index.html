@@ -304,17 +304,25 @@ function decodeAttemptsBase64(b64){
 
 
 let alertQuickFilterOn=false;
+const CLOSED_ATTEMPT_STATUSES=['Payé','Payé Fournisseur','Retour','Retour Fournisseur'];
+function isClosedForAttempts(c){
+  return CLOSED_ATTEMPT_STATUSES.includes(String(c?.statut||''));
+}
 function isPostponedAttempt(t){
   const txt=`${t?.reason||''} ${t?.comment||''}`.toLowerCase();
   return /demain|غدوة|غدوا|report|rappel|plus tard|après|apres|صباح|عشية|soir|matin/.test(txt);
 }
 function getOrderAlertInfo(c){
   const atts=getAttempts(c);
+  if(isClosedForAttempts(c)){
+    return {count:atts.length,hasPostpone:false,isMulti:false,hasAlert:false,hiddenByStatus:true};
+  }
   const hasPostpone=atts.some(isPostponedAttempt);
   const isMulti=atts.length>=2;
-  return {count:atts.length,hasPostpone,isMulti,hasAlert:hasPostpone||isMulti};
+  return {count:atts.length,hasPostpone,isMulti,hasAlert:hasPostpone||isMulti,hiddenByStatus:false};
 }
 function renderTopStatusPills(c){
+  if(isClosedForAttempts(c))return '';
   const info=getOrderAlertInfo(c);
   if(!info.hasPostpone && info.count===0)return '';
   const oid=safe(String(c.id));
@@ -330,6 +338,7 @@ function toggleAlertQuickFilter(){
 }
 
 function renderAttemptsDropdown(c){
+  if(isClosedForAttempts(c))return '';
   const atts=getAttempts(c);
   if(!atts.length)return '';
   const rows=atts.map((t,idx)=>`<div class="attempt-row"><b>Tentative ${idx+1}</b>${t.reason?` • <b>${safe(t.reason)}</b>`:''}${t.comment?` — ${safe(t.comment)}`:''}<br><small>${fmt(t.at)}${t.by?' • '+safe(t.by):''}</small></div>`).join('');
@@ -843,7 +852,7 @@ function labelsSelected(){
   }catch(e){console.error(e);showToast('Impossible de créer les bons : '+e.message,true)}
 }
 
-async function saveHistory(c,oldStatus,newStatus,eventType='Changement statut',details=''){const row={colis_id:c.id,order_number:c.order_number||null,old_status:oldStatus||null,new_status:newStatus||null,changed_by:profile?.nom||profile?.login||'COLEX',event_type:eventType,details:details||((oldStatus||'-')+' → '+(newStatus||'-'))};const{error}=await sb.from('colis_history').insert(row);if(error){console.error('Historique:',error);showToast('Statut modifié, historique non enregistré.',true);return false}return true}async function openOrderHistory(id){const c=colis.find(x=>String(x.id)===String(id));if(!c)return;let rows=[];try{const{data,error}=await sb.from('colis_history').select('*').eq('colis_id',id).order('changed_at',{ascending:true});if(error)throw error;if(Array.isArray(data))rows=data.filter(h=>h.event_type!=='Création commande'&&!(h.old_status==null&&h.new_status==='Saisie'))}catch(e){console.error('Historique:',e);rows=null}const creation=`<div class="item"><b>Création de la commande</b><div class="meta">Statut initial: <b>Saisie</b><br>${fmt(c.created_at)}</div></div>`;const events=Array.isArray(rows)?rows.map(h=>{const title=h.event_type==='Modification commande'?'Modification commande':(h.old_status?`${safe(h.old_status)} → ${safe(h.new_status)}`:`Statut: ${safe(h.new_status||'-')}`);return `<div class="item"><b>${title}</b><div class="meta">${h.details?safe(h.details).replaceAll('\n','<br>'):''}${h.details?'<br>':''}<b>Date et heure:</b> ${fmt(h.changed_at)}</div></div>`}).join(''):'';$('historyContent').innerHTML=`<div class="item"><b>N° ${safe(c.order_number||c.id)}</b><div class="meta">${safe(c.client_nom)} • ${safe(c.telephone)}<br>Statut actuel: <b>${safe(c.statut)}</b></div></div>`+creation+(rows===null?'<p class="meta">Historique détaillé indisponible.</p>':(events||'<p class="meta">Aucune modification enregistrée après la création.</p>'));$('historyModal').classList.remove('hide')}function closeOrderHistory(){$('historyModal').classList.add('hide')}
+async function saveHistory(c,oldStatus,newStatus,eventType='Changement statut',details=''){const row={colis_id:c.id,order_number:c.order_number||null,old_status:oldStatus||null,new_status:newStatus||null,changed_by:profile?.nom||profile?.login||'COLEX',event_type:eventType,details:details||((oldStatus||'-')+' → '+(newStatus||'-'))};const{error}=await sb.from('colis_history').insert(row);if(error){console.error('Historique:',error);showToast('Statut modifié, historique non enregistré.',true);return false}return true}async function openOrderHistory(id){const c=colis.find(x=>String(x.id)===String(id));if(!c)return;let rows=[];try{const{data,error}=await sb.from('colis_history').select('*').eq('colis_id',id).order('changed_at',{ascending:true});if(error)throw error;if(Array.isArray(data))rows=data.filter(h=>h.event_type!=='Création commande'&&!(h.old_status==null&&h.new_status==='Saisie'))}catch(e){console.error('Historique:',e);rows=null}const creation=`<div class="item"><b>Création de la commande</b><div class="meta">Statut initial: <b>Saisie</b><br>${fmt(c.created_at)}</div></div>`;const atts=getAttempts(c);const attsSection=atts.length?`<div class="item"><b>📞 Tentatives d'appel enregistrées (${atts.length})</b><div class="meta">${atts.map((t,idx)=>`<div>• <b>Tentative ${idx+1}</b>${t.reason?` (${safe(t.reason)})`:''}${t.comment?` — ${safe(t.comment)}`:''} • <small>${fmt(t.at)}${t.by?' • '+safe(t.by):''}</small></div>`).join('')}</div></div>`:'';const events=Array.isArray(rows)?rows.map(h=>{const title=h.event_type==='Modification commande'?'Modification commande':(h.old_status?`${safe(h.old_status)} → ${safe(h.new_status)}`:`Statut: ${safe(h.new_status||'-')}`);return `<div class="item"><b>${title}</b><div class="meta">${h.details?safe(h.details).replaceAll('\n','<br>'):''}${h.details?'<br>':''}<b>Date et heure:</b> ${fmt(h.changed_at)}</div></div>`}).join(''):'';$('historyContent').innerHTML=`<div class="item"><b>N° ${safe(c.order_number||c.id)}</b><div class="meta">${safe(c.client_nom)} • ${safe(c.telephone)}<br>Statut actuel: <b>${safe(c.statut)}</b></div></div>`+creation+attsSection+(rows===null?'<p class="meta">Historique détaillé indisponible.</p>':(events||'<p class="meta">Aucune modification enregistrée après la création.</p>'));$('historyModal').classList.remove('hide')}function closeOrderHistory(){$('historyModal').classList.add('hide')}
 $('colisForm').onsubmit=async e=>{
   e.preventDefault();
   const b=e.submitter;
